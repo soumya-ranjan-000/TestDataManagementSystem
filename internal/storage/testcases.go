@@ -325,13 +325,14 @@ type SlotDetail struct {
 }
 
 type TestCaseDetail struct {
-	ID          string
-	Key         string
-	Summary     string
-	Version     int
-	RawBlock    string
-	FolderPaths []string
-	Slots       []SlotDetail
+	ID            string
+	TCMTestCaseID string
+	Key           string
+	Summary       string
+	Version       int
+	RawBlock      string
+	FolderPaths   []string
+	Slots         []SlotDetail
 }
 
 // instanceHistoryLimit caps the PNR history shown per slot.
@@ -342,11 +343,11 @@ const instanceHistoryLimit = 20
 func (r *TeamRepo) TestCaseDetail(ctx context.Context, id string) (*TestCaseDetail, error) {
 	var d TestCaseDetail
 	err := r.pool.QueryRow(ctx, `
-		SELECT t.id, t.test_case_key, t.summary, t.tcm_version, t.raw_block,
+		SELECT t.id, t.tcm_test_case_id, t.test_case_key, t.summary, t.tcm_version, t.raw_block,
 		       COALESCE((SELECT array_agg(f.path ORDER BY f.path) FROM tcm_folders f
 		                 WHERE f.team_id = t.team_id AND f.folder_id = ANY(t.folder_ids)), '{}')
 		FROM test_cases t WHERE t.id = $1 AND t.team_id = $2`, id, r.teamID,
-	).Scan(&d.ID, &d.Key, &d.Summary, &d.Version, &d.RawBlock, &d.FolderPaths)
+	).Scan(&d.ID, &d.TCMTestCaseID, &d.Key, &d.Summary, &d.Version, &d.RawBlock, &d.FolderPaths)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

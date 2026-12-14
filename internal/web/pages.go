@@ -3,6 +3,8 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/soumya-ranjan-000/tdms/internal/scheduler"
@@ -95,15 +97,47 @@ func (s *Server) testCaseAction(w http.ResponseWriter, r *http.Request) {
 
 type newScanData struct {
 	Environments []storage.Environment
+	Active       *storage.Run // the team's in-flight scan/heal, if any
 }
 
 func (s *Server) newScan(w http.ResponseWriter, r *http.Request) {
-	envs, err := sessionFrom(r).repo.Environments(r.Context())
+	repo := sessionFrom(r).repo
+	envs, err := repo.Environments(r.Context())
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "scan_new", page{Title: "Custom scan", Active: "scans", Data: newScanData{envs}})
+	active, err := s.activeRun(r)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	data := newScanData{Environments: envs, Active: active}
+	s.render(w, r, http.StatusOK, "scan_new", page{Title: "Custom scan", Active: "scans", Data: data})
+}
+
+// activeRun returns the team's queued or running scan/heal, if any.
+func (s *Server) activeRun(r *http.Request) (*storage.Run, error) {
+	runs, err := sessionFrom(r).repo.Runs(r.Context(), 1)
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	if runs[0].Status == storage.RunQueued || runs[0].Status == storage.RunRunning {
+		return &runs[0], nil
+	}
+	return nil, nil
+}
+
+// runActive is the topbar badge's htmx poll: whether a scan/heal is
+// running anywhere in the app, so the user never has to visit Runs or
+// Custom scan to notice one.
+func (s *Server) runActive(w http.ResponseWriter, r *http.Request) {
+	active, err := s.activeRun(r)
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.renderFragment(w, r, "runs", "badge", page{Data: active})
 }
 
 // startScan queues a folder- or environment-wide custom scan.
@@ -144,13 +178,78 @@ func (s *Server) queueRun(w http.ResponseWriter, r *http.Request, mode storage.R
 	redirect(w, r, "/runs/"+runID)
 }
 
+// runsState is the runs table's paging state, carried in the URL so the
+// back button, refresh and bookmarks keep the user's place.
+type runsState struct {
+	Page, Size int
+}
+
+func (st runsState) url(override func(*runsState)) string {
+	s := st
+	if override != nil {
+		override(&s)
+	}
+	v := url.Values{}
+	if s.Page > 1 {
+		v.Set("page", strconv.Itoa(s.Page))
+	}
+	v.Set("size", strconv.Itoa(s.Size))
+	return "/runs?" + v.Encode()
+}
+
+type runsData struct {
+	State runsState
+	Rows  []storage.Run
+	Sizes []int
+
+	Total, Page, Pages, From, To        int
+	FirstURL, PrevURL, NextURL, LastURL string
+}
+
 func (s *Server) runs(w http.ResponseWriter, r *http.Request) {
-	runs, err := sessionFrom(r).repo.Runs(r.Context(), 100)
+	repo := sessionFrom(r).repo
+	ctx := r.Context()
+
+	st := runsState{Size: s.pageSize(w, r)}
+	st.Page, _ = strconv.Atoi(r.URL.Query().Get("page"))
+	st.Page = max(st.Page, 1)
+
+	rows, total, err := repo.RunsPage(ctx, st.Size, (st.Page-1)*st.Size)
 	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "runs", page{Title: "Runs", Active: "runs", Data: runs})
+	pages := max((total+st.Size-1)/st.Size, 1)
+	if st.Page > pages {
+		// The page number is stale (e.g. runs since paged away): show the last page.
+		st.Page = pages
+		if rows, total, err = repo.RunsPage(ctx, st.Size, (st.Page-1)*st.Size); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+	}
+
+	d := runsData{State: st, Rows: rows, Sizes: pageSizes, Total: total, Page: st.Page, Pages: pages}
+	if total > 0 {
+		d.From = (st.Page-1)*st.Size + 1
+		d.To = d.From + len(rows) - 1
+	}
+	if st.Page > 1 {
+		d.FirstURL = st.url(func(s *runsState) { s.Page = 1 })
+		d.PrevURL = st.url(func(s *runsState) { s.Page-- })
+	}
+	if st.Page < pages {
+		d.NextURL = st.url(func(s *runsState) { s.Page++ })
+		d.LastURL = st.url(func(s *runsState) { s.Page = pages })
+	}
+
+	w.Header().Set("Vary", "HX-Request")
+	p := page{Title: "Runs", Active: "runs", Data: d}
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
+		s.renderFragment(w, r, "runs", "list", p)
+		return
+	}
+	s.render(w, r, http.StatusOK, "runs", p)
 }
 
 type runData struct {

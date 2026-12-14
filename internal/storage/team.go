@@ -372,6 +372,17 @@ func (r *TeamRepo) FinishRun(ctx context.Context, runID string, status RunStatus
 		string(status), c.Total, c.Valid, c.Invalid, c.Generated, c.Errors, syncErr, runErr, runID, r.teamID))
 }
 
+// UpdateRunCounts publishes a run's tally while it is still going, so the
+// run page and the floating badge can show progress instead of zeroes.
+// FinishRun writes the authoritative totals at the end.
+func (r *TeamRepo) UpdateRunCounts(ctx context.Context, runID string, c Counts) error {
+	return r.expectOne(r.pool.Exec(ctx, `
+		UPDATE scan_runs SET total_count = $1, valid_count = $2, invalid_count = $3,
+		       generated_count = $4, error_count = $5
+		WHERE id = $6 AND team_id = $7`,
+		c.Total, c.Valid, c.Invalid, c.Generated, c.Errors, runID, r.teamID))
+}
+
 // AddItem records one test case's outcome within a run. The run must belong
 // to this team.
 func (r *TeamRepo) AddItem(ctx context.Context, runID string, it RunItem) error {

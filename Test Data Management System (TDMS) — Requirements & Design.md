@@ -164,4 +164,4 @@ Three pieces are consciously deferred.
 
 1. Rule schema and dictionary: designed at the requirements level (see the section above). What remains is build-time detail, namely the concrete field-path syntax, the operator list, and the dictionary entry format, plus the synonyms and aliasing layer.
 2. Immediate vs deferred regeneration: when a block changes, whether to regenerate at ingest, or mark the instance stale and let demand-aware regeneration handle it before the next run.
-3. The AI tool's rule-authoring details, now unblocked by the rule schema and dictionary above.
+3. The AI tool's rule-authoring details, now unblocked by the rule schema and dictionary above. *(Built: the Author page reads a test case's description, precondition and steps. The LLM proposes values from dictionary enums, each with a quote that code verifies against the test case. QA edits the form, and code renders and self-checks the block. See the README.)*

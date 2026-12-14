@@ -127,6 +127,7 @@
     {{if .FolderPaths}}<p class="muted small">Folder: {{range $i, $p := .FolderPaths}}{{if $i}}, {{end}}{{$p}}{{end}} · version {{.Version}}</p>{{end}}
     {{if .RawBlock}}<pre class="yaml">{{.RawBlock}}</pre>
     {{else}}<p class="muted">This test case has no TDMS block, so TDMS doesn't manage test data for it.</p>{{end}}
+    <p><a href="/author?tc={{.ID}}">{{if .RawBlock}}Edit test data in the authoring tool{{else}}Author test data for this test case{{end}} →</a></p>
   </div>
   <div class="tc-detail-data">
     <h3>Test data</h3>

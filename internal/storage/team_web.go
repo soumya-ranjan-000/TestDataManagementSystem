@@ -55,6 +55,30 @@ func (r *TeamRepo) OwnedSlotIDs(ctx context.Context, ids []string) ([]string, er
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// RunsPage returns one page of the team's runs, newest first, with the
+// total count for the pager.
+func (r *TeamRepo) RunsPage(ctx context.Context, limit, offset int) ([]Run, int, error) {
+	var total int
+	if err := r.pool.QueryRow(ctx,
+		`SELECT count(*) FROM scan_runs WHERE team_id = $1`, r.teamID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := r.pool.Query(ctx,
+		`SELECT `+runColumns+` FROM scan_runs WHERE team_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+		r.teamID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	page, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Run, error) {
+		run, err := scanRun(row)
+		if err != nil {
+			return Run{}, err
+		}
+		return *run, nil
+	})
+	return page, total, err
+}
+
 // Runs lists the team's most recent runs, newest first.
 func (r *TeamRepo) Runs(ctx context.Context, limit int) ([]Run, error) {
 	rows, err := r.pool.Query(ctx,

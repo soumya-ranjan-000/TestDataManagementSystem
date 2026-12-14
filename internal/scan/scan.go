@@ -64,9 +64,20 @@ func (r *Runner) Execute(ctx context.Context, run *storage.Run) error {
 	r.Log.Info("", "", "Run started: mode %s, %s, scope %s", run.Mode, run.Trigger, describeScope(run.Scope))
 
 	var counts storage.Counts
+	var publishedAt time.Time
 	record := func(it storage.RunItem) error {
 		tally(&counts, it.Outcome)
-		return r.Repo.AddItem(ctx, run.ID, it)
+		if err := r.Repo.AddItem(ctx, run.ID, it); err != nil {
+			return err
+		}
+		// Publish the tally as the run goes, at most once a second: the
+		// pages that poll it would otherwise show zeroes until the run
+		// ends. Best effort — FinishRun writes the real totals.
+		if time.Since(publishedAt) >= time.Second {
+			publishedAt = time.Now()
+			_ = r.Repo.UpdateRunCounts(ctx, run.ID, counts)
+		}
+		return nil
 	}
 
 	err := r.execute(ctx, run, record)

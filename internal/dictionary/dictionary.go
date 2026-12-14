@@ -5,6 +5,8 @@
 // valid for that field — before any rule reaches the live PNR evaluator.
 package dictionary
 
+import "strings"
+
 // DataType is the type system for dictionary fields: enum, datetime,
 // integer, string, or boolean. The type decides which operators are legal
 // on the field.
@@ -35,10 +37,77 @@ type Operator struct {
 // Dictionary is the versioned vocabulary: fields plus operators. It's
 // seeded narrow (only what today's rules reference) and grows rule by
 // rule, never catalogued upfront — see "Three practical constraints".
+//
+// Vocabularies and Rules describe the authoring side: the legal values of
+// each requirement field and the shape of each rule template. The AI
+// authoring tool builds both its form and its LLM schema from them, so the
+// model can only ever choose a value TDMS knows how to generate.
 type Dictionary struct {
-	Version   string
-	Fields    map[string]Field
-	Operators map[string]Operator
+	Version      string
+	Fields       map[string]Field
+	Operators    map[string]Operator
+	Vocabularies map[string]Vocabulary
+	Rules        []RuleTemplate
+}
+
+// Vocabulary names for the requirement fields.
+const (
+	VocabTripType      = "trip_type"
+	VocabCabin         = "cabin"
+	VocabPassengerType = "passenger_type"
+	VocabAirline       = "airline"
+	VocabAirport       = "airport"
+	VocabBookingStatus = "booking_status"
+	VocabAncillary     = "ancillary"
+)
+
+// Term is one legal value of a vocabulary: the code written into the
+// block, a human label, help text for QA and the LLM, and free-form
+// attributes (e.g. a cabin's booking class).
+type Term struct {
+	Code  string
+	Label string
+	Help  string
+	Attrs map[string]string
+}
+
+// Supported reports whether TDMS can generate test data for the term yet.
+// Unsupported terms are listed so the form can show them, disabled.
+func (t Term) Supported() bool { return t.Attrs["supported"] != "false" }
+
+// Vocabulary is the ordered set of legal values for one requirement
+// field. A non-strict vocabulary (airports) only suggests values; any
+// value matching the field's grammar is accepted.
+type Vocabulary struct {
+	Name   string
+	Label  string
+	Help   string
+	Strict bool
+	Terms  []Term
+}
+
+// Term looks a code up, case-insensitively.
+func (v Vocabulary) Term(code string) (Term, bool) {
+	for _, t := range v.Terms {
+		if strings.EqualFold(t.Code, code) {
+			return t, true
+		}
+	}
+	return Term{}, false
+}
+
+// Codes lists the vocabulary's codes in dictionary order.
+func (v Vocabulary) Codes() []string {
+	codes := make([]string, len(v.Terms))
+	for i, t := range v.Terms {
+		codes[i] = t.Code
+	}
+	return codes
+}
+
+// Vocab returns a vocabulary by name; an unknown name yields an empty one.
+func (d *Dictionary) Vocab(name string) Vocabulary {
+	return d.Vocabularies[name]
 }
 
 func (d *Dictionary) Field(path string) (Field, bool) {

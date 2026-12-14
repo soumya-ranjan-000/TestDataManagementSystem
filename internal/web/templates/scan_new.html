@@ -1,5 +1,6 @@
 {{define "content"}}
 <h1>Custom scan</h1>
+
 <div class="panel">
   <p>A scan first syncs the TDMS blocks from your test management app, then checks every test case's live PNR against its rules.</p>
   <form method="post" action="/scans" class="stack">
@@ -17,4 +18,23 @@
     <div><button type="submit" class="primary">Start scan</button></div>
   </form>
 </div>
+
+{{if .Data.Active}}
+<section class="active-scan">
+  <p class="muted small">A scan is already running for this team:</p>
+  <div id="active-scan-body" data-loading hx-get="/runs/{{.Data.Active.ID}}/live" hx-trigger="load" hx-swap="innerHTML">
+    <p class="muted small"><span class="spinner" aria-hidden="true"></span> Loading…</p>
+  </div>
+  <p>
+    <button type="button" class="linklike" aria-expanded="false" aria-controls="active-scan-log"
+            data-toggle-row="active-scan-log"
+            hx-get="/runs/{{.Data.Active.ID}}/log" hx-target="#active-scan-log" hx-trigger="click once">
+      Show ongoing log
+    </button>
+  </p>
+  <div id="active-scan-log" hidden>
+    <span class="loading-line"><span class="spinner" aria-hidden="true"></span>Loading log…</span>
+  </div>
+</section>
+{{end}}
 {{end}}

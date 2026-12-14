@@ -79,6 +79,7 @@ synchronously and prints the report — handy for testing without the UI.
 | --- | --- |
 | Dashboard | Slot counts per environment, next scheduled run, recent runs and problems |
 | Test cases | Every test case in the folder (mirrored from QMetry, with or without a TDMS block): folder tree, search by key or summary, filters, 5/10/20/50/100 rows per page (remembered), test data (PNR + last name) per environment. Expand a row for its raw YAML block and PNR history. Select rows → Validate / Heal / Regenerate |
+| Author | The AI authoring tool: pick a synced test case (its description, precondition and steps are fetched from QMetry) or paste one; the AI proposes its test data, QA edits the form, and **Generate YAML** renders the block to copy into the test case. See below |
 | Custom scan | Folder- or environment-wide scan, report-only or heal |
 | Runs | History, and a live-updating report per run with its **activity log**: every sync step, PSS check with rule-by-rule results, retirement and generation step. Filter by level, search, page, and download as `.txt`. Logs are kept `TDMS_LOG_RETENTION_DAYS` (default 30) |
 | Creation report | Every PNR created in a date range, and what became of it |
@@ -105,7 +106,8 @@ cross-origin protection against CSRF, and a strict Content-Security-Policy.
 | `internal/qmetry` | QMetry client: project/folder resolution, test-case search, block parsing |
 | `internal/pss` | PSS client: booking lookup (404 → `ErrNotFound`) and generation calls |
 | `internal/generate` | Requirement → live PNR |
-| `internal/dictionary`, `internal/rules` | Rule vocabulary and the generic evaluator |
+| `internal/dictionary`, `internal/rules` | Rule and requirement vocabulary, requirement validation, and the generic evaluator |
+| `internal/authoring`, `internal/llm` | The AI authoring tool (extraction with evidence checks, form ↔ block, canonical YAML) and the pluggable LLM providers |
 | `internal/ingest`, `internal/reldate`, `internal/model` | Block hashing, `T+90d` dates, shared types |
 
 ## Not done yet
@@ -116,7 +118,7 @@ cross-origin protection against CSRF, and a strict Content-Security-Policy.
   the columns; nothing uses them yet.
 - **SHARED data across tests.** Each test case still gets its own slot; the
   design doc's many-tests-share-one-PNR dedup isn't built.
-- **The AI authoring tool.** Deferred in the design doc itself.
+- **Writing the block back to QMetry.** The authoring tool is copy-paste only.
 
 **Block schema notes** (not yet reflected in the design doc):
 - `requirement.return` (relative date, like `depart`) is required when
@@ -125,6 +127,42 @@ cross-origin protection against CSRF, and a strict Content-Security-Policy.
   `TICKETED`, `CHECKED_IN`, `BOARDED`, `FLOWN`, `CANCELLED`, `REFUNDED`).
   Cancelling a *ticketed* booking in PSS yields `REFUNDED`, so a cancel test
   on a ticketed PNR should declare `consumed_when: REFUNDED`.
+
+## The AI authoring tool
+
+The design doc's rule is that the AI never writes the block. Here it only
+proposes values, and code decides what to use:
+
+1. **Closed vocabulary.** The LLM answers through its provider's
+   structured-output feature, with a JSON Schema generated from the
+   dictionary (`internal/dictionary`, v1.2.0): airlines, trip types,
+   cabins, passenger types and booking statuses are enums, and rules are a
+   fixed-shape object per template.
+2. **Every value needs a quote.** Each proposed value comes with a
+   verbatim quote from the test case. Code checks the quote is really
+   there (ignoring case and punctuation) and **drops any value whose quote
+   isn't**. The field then falls back to a default, and the form says why.
+3. **Code re-checks everything.** The answer is decoded strictly (unknown
+   fields rejected) and every enum is checked again, since local models
+   enforce schemas loosely. Dates come back as numbers and code writes
+   `T+90d`.
+4. **Provenance badges.** Each field shows where its value came from:
+   *From test case* (with the quote), *Interpreted* (the quote is real but
+   the value is a reading of it, e.g. "next month" → 30 days, or "Abu Dhabi"
+   → AUH), *Default*, *Needs input*, or *Edited*.
+5. **Generate** validates the form (`dictionary.ValidateRequirement`, the
+   same check generation runs, plus `Compile` on every rule, plus checks
+   for blocks that are legal but unusable, such as a status rule a freshly
+   generated PNR would fail). It then renders the canonical YAML and
+   re-reads it through `qmetry.ParseBlock` and `Compile`, requiring the
+   same block hash. It also shows a plain-English read-back to confirm,
+   mis-declaration warnings (e.g. SHARED plus `consumed_when`), and whether
+   pasting it changes the test case's current block. A change means new
+   PNRs on the next scan.
+
+Providers: `openai` (and anything OpenAI-compatible), `azure`, `anthropic`,
+`gemini` and `ollama`. Set them with `LLM_*` in `.env` (see `.env.example`).
+Without an LLM the page is a manual form with the same validation.
 
 ## Local dev setup
 

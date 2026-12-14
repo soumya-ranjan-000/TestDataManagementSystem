@@ -13,10 +13,13 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/soumya-ranjan-000/tdms/internal/auth"
+	"github.com/soumya-ranjan-000/tdms/internal/authoring"
+	"github.com/soumya-ranjan-000/tdms/internal/llm"
 	"github.com/soumya-ranjan-000/tdms/internal/qmetry"
 	"github.com/soumya-ranjan-000/tdms/internal/storage"
 )
@@ -30,6 +33,8 @@ var staticFS embed.FS
 type Server struct {
 	store  *storage.Store
 	qmetry *qmetry.Client
+	// llm powers the authoring tool's "Analyse with AI"; nil turns it off.
+	llm llm.Client
 	// wake nudges the worker after a run is queued.
 	wake         func()
 	pages        map[string]*template.Template
@@ -40,6 +45,7 @@ type Server struct {
 type Config struct {
 	Store  *storage.Store
 	QMetry *qmetry.Client
+	LLM    llm.Client
 	Wake   func()
 	// InsecureCookies drops the Secure cookie flag, for plain-HTTP access on
 	// a non-localhost address during development. Browsers already accept
@@ -57,7 +63,7 @@ func New(cfg Config) (*Server, error) {
 		wake = func() {}
 	}
 	return &Server{
-		store: cfg.Store, qmetry: cfg.QMetry, wake: wake, pages: pages,
+		store: cfg.Store, qmetry: cfg.QMetry, llm: cfg.LLM, wake: wake, pages: pages,
 		limiter: newLoginLimiter(10, 15*time.Minute), secureCookie: !cfg.InsecureCookies,
 	}, nil
 }
@@ -79,9 +85,16 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /testcases", s.signedIn(s.testCases, false))
 	mux.Handle("GET /testcases/{id}/detail", s.signedIn(s.testCaseDetail, false))
 	mux.Handle("POST /testcases/action", s.signedIn(s.testCaseAction, false))
+	mux.Handle("GET /author", s.signedIn(s.author, false))
+	mux.Handle("GET /author/pick", s.signedIn(s.authorPick, false))
+	mux.Handle("GET /author/source", s.signedIn(s.authorSource, false))
+	mux.Handle("POST /author/start", s.signedIn(s.authorStart, false))
+	mux.Handle("POST /author/generate", s.signedIn(s.authorGenerate, false))
+	mux.Handle("GET /dictionary", s.signedIn(s.dictionaryPage, false))
 	mux.Handle("GET /scans/new", s.signedIn(s.newScan, false))
 	mux.Handle("POST /scans", s.signedIn(s.startScan, false))
 	mux.Handle("GET /runs", s.signedIn(s.runs, false))
+	mux.Handle("GET /runs/active", s.signedIn(s.runActive, false))
 	mux.Handle("GET /runs/{id}", s.signedIn(s.runPage, false))
 	mux.Handle("GET /runs/{id}/live", s.signedIn(s.runLive, false))
 	mux.Handle("GET /runs/{id}/log", s.signedIn(s.runLog, false))
@@ -322,5 +335,16 @@ var funcs = template.FuncMap{
 		}
 		return id
 	},
-	"lower": strings.ToLower,
+	"lower":      strings.ToLower,
+	"has":        slices.Contains[[]string],
+	"relPreview": relDatePreview,
+	// provField bundles one field's provenance with its current value, for
+	// the hidden inputs that carry it across a Generate.
+	"provField": func(key string, p authoring.Provenance, f authoring.Form) any {
+		return struct {
+			Key   string
+			P     authoring.Provenance
+			Value string
+		}{key, p, f.FieldValue(key)}
+	},
 }

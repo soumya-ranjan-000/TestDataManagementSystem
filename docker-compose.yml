@@ -2,9 +2,12 @@ services:
   tdms:
     build: .
     image: tdms:latest
-    env_file: .env          # DATABASE_URL (Supabase), QMETRY_*, optional SMTP_*
+    env_file: .env          # DATABASE_URL (Supabase), QMETRY_*, optional SMTP_* and LLM_*
     ports:
       - "8080:8080"
+    # Lets LLM_BASE_URL=http://host.docker.internal:11434 reach an Ollama on the host.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   # Local Postgres, only for working without Supabase:

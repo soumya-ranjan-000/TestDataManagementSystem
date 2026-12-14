@@ -14,6 +14,7 @@ import (
 	_ "time/tzdata" // team timezones must resolve even on hosts without zoneinfo
 
 	"github.com/soumya-ranjan-000/tdms/internal/auth"
+	"github.com/soumya-ranjan-000/tdms/internal/llm"
 	"github.com/soumya-ranjan-000/tdms/internal/notify"
 	"github.com/soumya-ranjan-000/tdms/internal/scheduler"
 	"github.com/soumya-ranjan-000/tdms/internal/web"
@@ -44,10 +45,20 @@ func runServe(ctx context.Context, args []string) error {
 		log.Println("warning: SMTP_HOST not set; report emails are disabled")
 	}
 
+	model, err := llm.FromEnv()
+	if err != nil {
+		return err
+	}
+	if model == nil {
+		log.Println("warning: LLM_PROVIDER not set; the authoring tool works as a manual form only")
+	} else {
+		log.Printf("authoring tool uses %s", model.Describe())
+	}
+
 	w := worker.New(store, qmetryClient, mailer)
 	sched := &scheduler.Scheduler{Store: store, Wake: w.Wake}
 	ui, err := web.New(web.Config{
-		Store: store, QMetry: qmetryClient, Wake: w.Wake,
+		Store: store, QMetry: qmetryClient, LLM: model, Wake: w.Wake,
 		InsecureCookies: os.Getenv("TDMS_INSECURE_COOKIES") == "1",
 	})
 	if err != nil {

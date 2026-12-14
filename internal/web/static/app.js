@@ -104,3 +104,103 @@ window.addEventListener("pageshow", () => {
     .forEach((b) => { b.disabled = false; });
   document.querySelectorAll("form[data-selection-form]").forEach(updateSelection);
 });
+
+// --- run badge persistence -----------------------------------------------------
+// Every nav click is a full page load (no hx-boost here), which would
+// otherwise blank the floating run badge for a moment on every navigation.
+// Show the last known state immediately; the poll then self-corrects
+// almost instantly if it's stale.
+
+const runBadgeKey = "tdms_run_badge";
+const runBadgeSlot = document.getElementById("run-badge-slot");
+if (runBadgeSlot) {
+  try {
+    const cached = sessionStorage.getItem(runBadgeKey);
+    if (cached) runBadgeSlot.innerHTML = cached;
+  } catch {
+    // Storage may be unavailable (private mode); the htmx poll still fills it.
+  }
+}
+
+document.addEventListener("htmx:afterSwap", (e) => {
+  if (e.detail.target !== runBadgeSlot) return;
+  try { sessionStorage.setItem(runBadgeKey, runBadgeSlot.innerHTML); } catch { /* ignore */ }
+});
+
+// --- authoring tool -----------------------------------------------------------
+
+// Copy a block's text, e.g. the generated YAML.
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-copy]");
+  if (!button) return;
+  const source = document.getElementById(button.dataset.copy);
+  if (!source) return;
+  const text = source.textContent;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    copied = true;
+  } catch {
+    // Clipboard API needs a secure context; fall back to a selection copy.
+    const range = document.createRange();
+    range.selectNodeContents(source);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    copied = document.execCommand && document.execCommand("copy");
+  }
+  const label = button.textContent;
+  button.textContent = copied ? "Copied ✓" : "Select and copy manually";
+  setTimeout(() => { button.textContent = label; }, 2000);
+});
+
+// Show a part of a form only while a control has a value:
+// data-show-if="trip_type=round_trip" or "status_rule=on".
+function controlValue(form, name) {
+  const controls = form.querySelectorAll(`[name="${name}"]`);
+  for (const c of controls) {
+    if (c.type === "radio") { if (c.checked) return c.value; continue; }
+    if (c.type === "checkbox") return c.checked ? "on" : "";
+    return c.value;
+  }
+  return "";
+}
+
+function syncShowIf(root) {
+  root.querySelectorAll("[data-show-if]").forEach((el) => {
+    const form = el.closest("form");
+    if (!form) return;
+    const [name, want] = el.dataset.showIf.split("=");
+    el.hidden = controlValue(form, name) !== want;
+  });
+}
+
+// Preview which date a relative date (T+<n> days/weeks) lands on today.
+function syncRelDate(box) {
+  const amount = parseInt(box.querySelector("input[type=number]").value, 10);
+  const unit = box.querySelector("select").value;
+  const out = box.querySelector("output");
+  if (!out) return;
+  if (!(amount > 0)) { out.textContent = ""; return; }
+  const d = new Date();
+  d.setDate(d.getDate() + (unit === "w" ? amount * 7 : amount));
+  out.textContent = "≈ " + d.toLocaleDateString("en-GB",
+    { weekday: "short", day: "numeric", month: "short", year: "numeric" }) + " if made today";
+}
+
+document.addEventListener("input", (e) => {
+  if (e.target.classList && e.target.classList.contains("iata")) {
+    e.target.value = e.target.value.toUpperCase();
+  }
+  const box = e.target.closest && e.target.closest("[data-reldate]");
+  if (box) syncRelDate(box);
+});
+
+document.addEventListener("change", (e) => {
+  const form = e.target.closest && e.target.closest("form");
+  if (form) syncShowIf(form);
+  const box = e.target.closest && e.target.closest("[data-reldate]");
+  if (box) syncRelDate(box);
+});
+
+document.addEventListener("htmx:afterSwap", (e) => syncShowIf(e.detail.target || document));

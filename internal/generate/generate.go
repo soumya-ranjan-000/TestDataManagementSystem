@@ -6,26 +6,19 @@ package generate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/soumya-ranjan-000/tdms/internal/dictionary"
 	"github.com/soumya-ranjan-000/tdms/internal/model"
 	"github.com/soumya-ranjan-000/tdms/internal/pss"
 	"github.com/soumya-ranjan-000/tdms/internal/reldate"
 )
 
-// cabinToBookingClass maps the requirement's cabin to PSS's single-letter
-// RBD booking class. Not part of the dictionary: the evaluator never checks
-// cabin today, so a wrong mapping fails loudly at generation, not silently
-// at validation.
-var cabinToBookingClass = map[string]string{
-	"economy":         "Y",
-	"premium_economy": "W",
-	"business":        "J",
-	"first":           "F",
-}
+var dict = dictionary.Seed()
 
 type Generator struct {
 	PSS *pss.Client
@@ -55,26 +48,25 @@ func New(pssClient *pss.Client) *Generator {
 // err is not nil.
 func (g *Generator) Generate(ctx context.Context, req model.Requirement, testCaseKey string, onBooked func(model.TestDatum) error) (model.TestDatum, error) {
 	var none model.TestDatum
-	origin, destination, err := parseRoute(req.Route)
-	if err != nil {
-		return none, err
+	now := time.Now()
+	// The same checks the authoring tool runs, so a bad requirement fails
+	// here with the message QA saw there, before PSS is called.
+	if errs := dict.ValidateRequirement(req, now); len(errs) > 0 {
+		msgs := make([]string, len(errs))
+		for i, e := range errs {
+			msgs[i] = e.Error()
+		}
+		return none, errors.New(strings.Join(msgs, "; "))
 	}
-
-	bookingClass, ok := cabinToBookingClass[strings.ToLower(req.Cabin)]
-	if !ok {
-		return none, fmt.Errorf("cabin %q has no known booking-class mapping", req.Cabin)
-	}
-
-	if err := rejectUnsupportedAncillaries(req.Ancillaries); err != nil {
-		return none, err
-	}
+	origin, destination, _ := dictionary.SplitRoute(req.Route)
+	cabin, _ := dict.Vocab(dictionary.VocabCabin).Term(req.Cabin)
+	bookingClass := cabin.Attrs["booking_class"]
 
 	passengers, err := buildPassengers(req.Passengers, testCaseKey)
 	if err != nil {
 		return none, err
 	}
 
-	now := time.Now()
 	depart, err := reldate.Parse(req.Depart, now)
 	if err != nil {
 		return none, fmt.Errorf("requirement.depart: %w", err)
@@ -136,26 +128,6 @@ func (g *Generator) Generate(ctx context.Context, req model.Requirement, testCas
 		g.logf("Ticket(s) issued for %s", booking.PNR)
 	}
 	return booked, nil
-}
-
-func parseRoute(route string) (origin, destination string, err error) {
-	parts := strings.Split(route, "-")
-	if len(parts) != 2 || len(parts[0]) != 3 || len(parts[1]) != 3 {
-		return "", "", fmt.Errorf("route %q doesn't match the ORG-DST grammar (e.g. AUH-LHR)", route)
-	}
-	return parts[0], parts[1], nil
-}
-
-// rejectUnsupportedAncillaries fails loudly on anything but "none": ancillary
-// generation isn't designed yet, so silently dropping a requested seat/bag/
-// lounge would hand back a PNR that doesn't match the Do's.
-func rejectUnsupportedAncillaries(ancillaries map[string]string) error {
-	for name, value := range ancillaries {
-		if value != "" && !strings.EqualFold(value, "none") {
-			return fmt.Errorf("ancillary generation not implemented yet (requirement declares %s: %s)", name, value)
-		}
-	}
-	return nil
 }
 
 // buildPassengers turns the requirement's {type: count} map into PSS

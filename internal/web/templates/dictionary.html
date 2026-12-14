@@ -1,0 +1,184 @@
+{{define "content"}}{{with .Data}}
+<h1>Dictionary &amp; rules <span class="badge o-valid">v{{.Version}}</span></h1>
+<p class="muted lead">What a TDMS block may say, and what makes a PNR stop being usable. Everything on this page is read straight out of the dictionary the <a href="/author">Author</a> form and every scan use, so it is always what TDMS actually enforces.</p>
+
+<nav class="ref-nav" aria-label="On this page">
+  <a href="#block">The block</a>
+  <a href="#requirement">Requirement (Do's)</a>
+  <a href="#dates">Relative dates</a>
+  <a href="#validity">Validity (Don'ts)</a>
+  <a href="#lifecycle">When a PNR retires</a>
+  <a href="#vocabularies">Legal values</a>
+  <a href="#engine">Fields &amp; operators</a>
+</nav>
+
+<section class="panel ref-section" id="block">
+  <h2>The block</h2>
+  <p>Each test case carries one YAML block in its TDMS field. It has two halves:
+    <strong>requirement</strong>, the shape the PNR must have (the Do's, fixed when the PNR is made), and
+    <strong>validity</strong>, the conditions under which it stops being usable (the Don'ts, checked on every scan).
+    Edit the block and the next scan retires the current PNR and makes a new one.</p>
+  {{with .Problem}}<div class="error" role="alert">{{.}}</div>{{end}}
+  {{with .Example}}
+  <pre class="yaml" id="example-block">{{.}}</pre>
+  <div class="inline">
+    <button type="button" class="small" data-copy="example-block">Copy example</button>
+    <span class="muted small">A complete, valid block: a ticketed round trip the test cancels.</span>
+  </div>
+  {{end}}
+  {{with .ReadBack}}<div class="readback"><strong>In words:</strong> {{.}}</div>{{end}}
+</section>
+
+<section class="ref-section" id="requirement">
+  <h2>Requirement — the Do's</h2>
+  <p class="muted">The shape of the booking. Fixed at creation and mostly stable: change one of these and every PNR for the test case is rebuilt.</p>
+  {{range .Req}}
+  <div class="panel ref-field">
+    <div class="ref-field-head">
+      <code class="mono ref-key">{{.Key}}</code>
+      <span class="badge">{{.Required}}</span>
+      {{with .Example}}<span class="muted small">e.g. <span class="mono">{{.}}</span></span>{{end}}
+    </div>
+    <p>{{.Meaning}}</p>
+    {{if .Limits}}<ul class="compact ref-limits">{{range .Limits}}<li>{{.}}</li>{{end}}</ul>{{end}}
+    {{with .Vocab}}<p class="hint">Legal values: <a href="#vocab-{{.}}">see the {{.}} table</a>.</p>{{end}}
+  </div>
+  {{end}}
+</section>
+
+<section class="panel ref-section" id="dates">
+  <h2>Relative dates</h2>
+  <p>Dates are written relative to the day the PNR is made, never as calendar dates — otherwise a block regenerated months later would book a flight in the past. The grammar is <span class="mono">T+&lt;n&gt;[d|w]</span>.</p>
+  <table class="compact-table">
+    <thead><tr><th>Expression</th><th>Means</th><th>If a PNR were made today</th></tr></thead>
+    <tbody>
+      {{range .Dates}}
+      <tr><td class="mono">{{.Expr}}</td><td>{{.Means}}</td><td class="muted">{{.Resolves}}</td></tr>
+      {{end}}
+    </tbody>
+  </table>
+  <p class="hint">Anything else is rejected: no calendar dates, no <span class="mono">T-1d</span>, no months.</p>
+</section>
+
+<section class="ref-section" id="validity">
+  <h2>Validity — the Don'ts</h2>
+  <p class="muted">Conditions that must not become true. All of a block's rules must pass for the PNR to stay usable; the first one that fails retires it.</p>
+
+  <div class="panel ref-field">
+    <div class="ref-field-head"><code class="mono ref-key">class</code><span class="badge">Required</span></div>
+    <p>What the test does to the booking.</p>
+    <table class="compact-table">
+      <tbody>
+        {{range .Classes}}<tr><td class="mono nowrap">{{.Code}}</td><td>{{.Meaning}}</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+
+  {{range .Rules}}
+  <div class="panel ref-field">
+    <div class="ref-field-head">
+      <code class="mono ref-key">{{.Name}}</code>
+      <span class="badge">{{.Label}}</span>
+    </div>
+    <p>{{.Summary}}</p>
+    <table class="compact-table">
+      <thead><tr><th>Parameter</th><th>Required</th><th>What it means</th></tr></thead>
+      <tbody>
+        {{range .Params}}
+        <tr>
+          <td class="mono nowrap">{{.Name}}</td>
+          <td class="muted nowrap">{{if .Required}}Required{{else}}Optional{{end}}</td>
+          <td>{{.Label}}{{with .Help}} <span class="muted">— {{.}}</span>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+
+  <div class="panel ref-field">
+    <div class="ref-field-head"><span class="ref-key">Blocks the Author form refuses</span></div>
+    <ul class="compact">
+      <li>A status that is both in <span class="mono">valid_when</span> and the <span class="mono">consumed_when</span> — the PNR would be used up and valid at once.</li>
+      <li>A <span class="mono">valid_when</span> that leaves out the status a fresh PNR arrives in (CONFIRMED, or TICKETED when <span class="mono">ticketed: true</span>) — every PNR would be dead on arrival and regenerate forever.</li>
+      <li>A check-in window that closes before it opens.</li>
+    </ul>
+    <p class="hint">It also warns, without blocking, when a SHARED test declares a consumed status, when a ticketed booking says it ends in CANCELLED rather than REFUNDED, and when a block carries no booking status rule at all.</p>
+  </div>
+</section>
+
+<section class="panel ref-section" id="lifecycle">
+  <h2>When a PNR retires</h2>
+  <p>Each scan looks the PNR up in PSS and runs the block's rules against what it finds. A PNR that passes stays. One that fails is retired with a reason and — in a heal or regenerate run — replaced.</p>
+  <table class="compact-table">
+    <thead><tr><th>Reason</th><th>Meaning</th><th>What causes it</th></tr></thead>
+    <tbody>
+      {{range .Reasons}}
+      <tr><td><span class="badge o-{{.Code}}">{{.Code}}</span></td><td>{{.Meaning}}</td><td class="muted">{{.Cause}}</td></tr>
+      {{end}}
+    </tbody>
+  </table>
+  <p class="hint">If PSS can't be reached, or a rule can't be evaluated, the result is <em>unknown</em> and the PNR is left exactly as it is. Only a positive finding that the data went bad ever retires an instance.</p>
+</section>
+
+<section class="ref-section" id="vocabularies">
+  <h2>Legal values</h2>
+  <p class="muted">Every code a block may use. A strict vocabulary accepts nothing outside its list; a non-strict one only suggests.</p>
+  {{range .Vocabs}}
+  <div class="panel ref-field" id="vocab-{{.Name}}">
+    <div class="ref-field-head">
+      <code class="mono ref-key">{{.Name}}</code>
+      <span class="badge">{{.Label}}</span>
+      <span class="badge">{{if .Strict}}Strict list{{else}}Suggestions only{{end}}</span>
+    </div>
+    {{with .Help}}<p>{{.}}</p>{{end}}
+    <table class="compact-table">
+      <thead><tr><th>Code</th><th>Label</th><th>Notes</th></tr></thead>
+      <tbody>
+        {{range .Terms}}
+        <tr{{if not .Supported}} class="dim"{{end}}>
+          <td class="mono nowrap">{{.Code}}</td>
+          <td class="nowrap">{{.Label}}</td>
+          <td class="muted">{{.Help}}{{if not .Supported}} <span class="badge o-invalid">not generated yet</span>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
+</section>
+
+<section class="panel ref-section" id="engine">
+  <h2>Fields &amp; operators</h2>
+  <p>Underneath, every rule template compiles to generic <span class="mono">field · operator · value</span> checks, and one evaluator runs them against the live PNR. A check is legal only if its field is in the dictionary, its operator suits that field's type, and — for an enum — its value is in the allowed set. That is why a rule can never ask TDMS something it has no way to answer.</p>
+  <details class="ref-details">
+    <summary>The seeded vocabulary ({{len .Fields}} fields, {{len .Ops}} operators)</summary>
+    <p class="hint">A PNR has hundreds of attributes. The dictionary deliberately catalogues none of them upfront: it holds only what today's rule templates reference, and grows a field at a time as new rules need them.</p>
+    <table class="compact-table">
+      <thead><tr><th>Field</th><th>Type</th><th>Allowed values</th></tr></thead>
+      <tbody>
+        {{range .Fields}}
+        <tr>
+          <td class="mono nowrap">{{.Path}}</td>
+          <td class="muted nowrap">{{.Type}}</td>
+          <td class="mono">{{if .AllowedValues}}{{range $i, $v := .AllowedValues}}{{if $i}}, {{end}}{{$v}}{{end}}{{else}}<span class="muted">any {{.Type}}</span>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+    <table class="compact-table">
+      <thead><tr><th>Operator</th><th>Applies to</th></tr></thead>
+      <tbody>
+        {{range .Ops}}
+        <tr>
+          <td class="mono nowrap">{{.Name}}</td>
+          <td class="muted">{{range $i, $t := .AppliesTo}}{{if $i}}, {{end}}{{$t}}{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </details>
+</section>
+
+<p class="muted small">Dictionary v{{.Version}}. Adding a value or a rule template means changing the dictionary in code — then it appears here, in the Author form and in the scan engine at once.</p>
+{{end}}{{end}}

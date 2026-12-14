@@ -1,0 +1,292 @@
+{{define "content"}}{{with .Data}}
+<h1>Author test data</h1>
+<p class="muted lead">Pick or paste a test case. {{if .LLM}}The AI reads it and proposes the test data it needs; every value it proposes must quote the test case, and code checks the quote.{{else}}No AI is configured, so fill the form yourself.{{end}} Edit anything, then generate the TDMS block to paste into the test case.</p>
+
+<div class="author-layout">
+  <section class="panel author-source-panel">
+    <h2><span class="step">1</span> Test case</h2>
+    <form class="author-pick" hx-get="/author/pick" hx-target="#author-picks"
+          hx-trigger="input changed delay:350ms from:find input, submit">
+      <input type="search" name="q" value="{{.Q}}" placeholder="Search synced test cases by key or summary"
+             aria-label="Search synced test cases" maxlength="200" autocomplete="off">
+    </form>
+    <div id="author-picks">{{template "picks" $}}</div>
+    <div id="author-source" data-loading>{{template "source" $}}</div>
+  </section>
+
+  <section class="author-work-panel" id="author-work" data-loading>
+    <div class="panel empty-state">
+      <h2><span class="step">2</span> Test data</h2>
+      <p class="muted">Choose how to start from the test case panel. The form appears here.</p>
+    </div>
+  </section>
+</div>
+{{end}}{{end}}
+
+{{define "picks"}}{{with .Data}}
+{{if .Picks}}
+<ul class="pick-list">
+  {{range .Picks}}
+  <li><button type="button" class="pick" hx-get="/author/source?tc={{.ID}}" hx-target="#author-source">
+    <span class="mono">{{.Key}}</span> <span class="summary">{{.Summary}}</span>
+    {{if .HasBlock}}<span class="badge o-valid">has block</span>{{end}}
+  </button></li>
+  {{end}}
+</ul>
+{{else if .Q}}<p class="muted small">No synced test case matches “{{.Q}}”.</p>{{end}}
+{{end}}{{end}}
+
+{{define "source"}}{{with .Data}}
+<form id="author-source-form" class="stack">
+  <input type="hidden" name="tc" value="{{.Source.TCID}}">
+  <input type="hidden" name="key" value="{{.Source.Key}}">
+  {{with .Source.Error}}<div class="error small" role="alert">{{.}}</div>{{end}}
+  <label>
+    <span>{{if .Source.Key}}{{.Source.Key}}: description, precondition and steps{{else}}Or paste the test case: summary, description, precondition and steps{{end}}</span>
+    <textarea name="source" rows="14" maxlength="30000" spellcheck="false"
+              placeholder="Summary: Cancel a ticketed booking&#10;Precondition: A ticketed round-trip booking from Abu Dhabi to London for one adult, departing in 3 months&#10;Step 1: …">{{.Source.Text}}</textarea>
+  </label>
+  <div class="inline">
+    {{if .LLM}}
+    <button type="button" class="primary" hx-post="/author/start" hx-include="#author-source-form"
+            hx-vals='{"mode":"ai"}' hx-target="#author-work" hx-disabled-elt="this" hx-indicator="#ai-busy">
+      Analyse with AI</button>
+    {{end}}
+    <button type="button" hx-post="/author/start" hx-include="#author-source-form" hx-vals='{"mode":"manual"}'
+            hx-target="#author-work">Fill manually</button>
+    {{if .Source.RawBlock}}
+    <button type="button" hx-post="/author/start" hx-include="#author-source-form" hx-vals='{"mode":"existing"}'
+            hx-target="#author-work">Edit current block</button>
+    {{end}}
+    <span id="ai-busy" class="htmx-indicator loading-line"><span class="spinner" aria-hidden="true"></span>Reading the test case…</span>
+  </div>
+  {{if .LLM}}<p class="muted small">Model: {{.LLM}}. The test case text is sent to it.</p>{{end}}
+  {{with .Source.RawBlock}}
+  <details class="current-block"><summary>Current TDMS block</summary><pre class="yaml">{{.}}</pre></details>
+  {{end}}
+</form>
+{{end}}{{end}}
+
+{{define "prov"}}{{if .Kind}}
+<span class="prov-line">
+  {{if eq .Kind "extracted"}}<span class="prov prov-extracted">From test case</span>
+  {{else if eq .Kind "inferred"}}<span class="prov prov-inferred" title="The quote is in the test case, but the value is an interpretation of it. Check it.">Interpreted</span>
+  {{else if eq .Kind "default"}}<span class="prov prov-default" title="The test case doesn't say; this is TDMS's default.">Default</span>
+  {{else if eq .Kind "missing"}}<span class="prov prov-missing">Needs input</span>
+  {{else if eq .Kind "existing"}}<span class="prov prov-default">Current block</span>
+  {{else if eq .Kind "edited"}}<span class="prov prov-edited">Edited</span>{{end}}
+  {{with .Evidence}}<q class="evidence">{{.}}</q>{{end}}
+  {{with .Note}}<span class="prov-note">{{.}}</span>{{end}}
+</span>
+{{end}}{{end}}
+
+{{define "provhidden"}}
+<input type="hidden" name="prov_{{.Key}}_kind" value="{{.P.Kind}}">
+<input type="hidden" name="prov_{{.Key}}_evidence" value="{{.P.Evidence}}">
+<input type="hidden" name="prov_{{.Key}}_note" value="{{.P.Note}}">
+<input type="hidden" name="prov_{{.Key}}_value" value="{{.Value}}">
+{{end}}
+
+{{define "work"}}{{with .Data}}{{$w := .}}{{$f := .Form}}
+<form id="author-form" class="panel author-form" hx-post="/author/generate" hx-target="#author-work"
+      hx-disabled-elt="find button[type=submit]">
+  <h2><span class="step">2</span> Test data{{if .Key}} for <span class="mono">{{.Key}}</span>{{end}}</h2>
+  {{with .Message}}<p class="muted small">{{.}}</p>{{end}}
+  <input type="hidden" name="tc" value="{{.TCID}}">
+  <input type="hidden" name="key" value="{{.Key}}">
+  {{range .Warnings}}<input type="hidden" name="warning" value="{{.}}">{{end}}
+  {{range .Notes}}<input type="hidden" name="note" value="{{.}}">{{end}}
+  {{range $k, $p := .Prov}}{{template "provhidden" (provField $k $p $f)}}{{end}}
+
+  {{if .Other}}<div class="error" role="alert"><ul class="compact">{{range .Other}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+  {{range .Warnings}}<div class="warn-box small">{{.}}</div>{{end}}
+  {{if .Notes}}<div class="note-box small"><strong>AI notes (not checked):</strong><ul class="compact">{{range .Notes}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+
+  <fieldset class="group">
+    <legend>Journey</legend>
+    <div class="field{{if index .Errors "airline"}} has-error{{end}}">
+      <label for="f-airline">Airline</label>
+      <select id="f-airline" name="airline">
+        <option value="">Choose…</option>
+        {{range .Opts.Airlines}}<option value="{{.Code}}"{{if eq .Code $f.Airline}} selected{{end}}>{{.Code}} · {{.Label}}</option>{{end}}
+      </select>
+      {{template "prov" (index .Prov "airline")}}
+      {{with index .Errors "airline"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+
+    <div class="field{{if index .Errors "trip_type"}} has-error{{end}}">
+      <span class="label">Trip type</span>
+      <div class="segmented" role="radiogroup" aria-label="Trip type">
+        {{range .Opts.TripTypes}}
+        <label title="{{.Help}}"><input type="radio" name="trip_type" value="{{.Code}}"{{if eq .Code $f.TripType}} checked{{end}}><span>{{.Label}}</span></label>
+        {{end}}
+      </div>
+      {{template "prov" (index .Prov "trip_type")}}
+      {{with index .Errors "trip_type"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+
+    <div class="field{{if index .Errors "route"}} has-error{{end}}">
+      <span class="label">Route</span>
+      <div class="inline route">
+        <input name="origin" value="{{$f.Origin}}" list="airports" maxlength="3" size="5" pattern="[A-Za-z]{3}"
+               placeholder="From" aria-label="Origin airport (IATA code)" class="iata" autocomplete="off">
+        <span aria-hidden="true">→</span>
+        <input name="destination" value="{{$f.Destination}}" list="airports" maxlength="3" size="5" pattern="[A-Za-z]{3}"
+               placeholder="To" aria-label="Destination airport (IATA code)" class="iata" autocomplete="off">
+      </div>
+      <datalist id="airports">{{range .Opts.Airports}}<option value="{{.Code}}">{{.Label}}</option>{{end}}</datalist>
+      <span class="hint">3-letter IATA codes. Suggestions are PSS's seeded airports; any code is accepted.</span>
+      {{template "prov" (index .Prov "route")}}
+      {{with index .Errors "route"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+
+    <div class="field-row">
+      <div class="field{{if index .Errors "depart"}} has-error{{end}}" data-reldate>
+        <label for="f-depart">Departs</label>
+        <div class="inline">
+          <span class="muted">T+</span>
+          <input id="f-depart" type="number" name="depart_amount" value="{{$f.Depart.Amount}}" min="1" max="365" class="num">
+          <select name="depart_unit" aria-label="Departure unit">
+            <option value="d"{{if ne $f.Depart.Unit "w"}} selected{{end}}>days</option>
+            <option value="w"{{if eq $f.Depart.Unit "w"}} selected{{end}}>weeks</option>
+          </select>
+        </div>
+        <output class="hint">{{relPreview .Now $f.Depart.Amount $f.Depart.Unit}}</output>
+        {{template "prov" (index .Prov "depart")}}
+        {{with index .Errors "depart"}}<span class="field-error">{{.}}</span>{{end}}
+      </div>
+      <div class="field{{if index .Errors "return"}} has-error{{end}}" data-reldate data-show-if="trip_type=round_trip"
+           {{if ne $f.TripType "round_trip"}}hidden{{end}}>
+        <label for="f-return">Returns</label>
+        <div class="inline">
+          <span class="muted">T+</span>
+          <input id="f-return" type="number" name="return_amount" value="{{$f.Return.Amount}}" min="1" max="365" class="num">
+          <select name="return_unit" aria-label="Return unit">
+            <option value="d"{{if ne $f.Return.Unit "w"}} selected{{end}}>days</option>
+            <option value="w"{{if eq $f.Return.Unit "w"}} selected{{end}}>weeks</option>
+          </select>
+        </div>
+        <output class="hint">{{relPreview .Now $f.Return.Amount $f.Return.Unit}}</output>
+        {{template "prov" (index .Prov "return")}}
+        {{with index .Errors "return"}}<span class="field-error">{{.}}</span>{{end}}
+      </div>
+    </div>
+    <p class="hint">Dates are relative to the day TDMS makes each PNR, so the block keeps working as time passes.</p>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Passengers</legend>
+    <div class="field{{if index .Errors "passengers"}} has-error{{end}}">
+      <div class="pax-grid">
+        {{range .Opts.Passengers}}
+        <label class="pax" title="{{.Help}}">
+          <span>{{.Label}} <span class="muted mono">{{.Code}}</span></span>
+          <input type="number" name="pax_{{.Code}}" value="{{index $f.Passengers .Code}}" min="0" max="9" class="num">
+          <span class="hint">{{.Help}}</span>
+        </label>
+        {{end}}
+      </div>
+      <span class="hint">At most 9 in total, at least one adult, student or senior, and no more infants than adults.</span>
+      {{template "prov" (index .Prov "passengers")}}
+      {{with index .Errors "passengers"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Booking</legend>
+    <div class="field{{if index .Errors "cabin"}} has-error{{end}}">
+      <span class="label">Cabin</span>
+      <div class="segmented" role="radiogroup" aria-label="Cabin">
+        {{range .Opts.Cabins}}
+        <label title="{{.Help}}"><input type="radio" name="cabin" value="{{.Code}}"{{if eq .Code $f.Cabin}} checked{{end}}><span>{{.Label}} <span class="muted mono">{{index .Attrs "booking_class"}}</span></span></label>
+        {{end}}
+      </div>
+      {{template "prov" (index .Prov "cabin")}}
+      {{with index .Errors "cabin"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+
+    <div class="field">
+      <label class="check"><input type="checkbox" name="ticketed"{{if $f.Ticketed}} checked{{end}}>
+        <span>Paid and ticketed</span></label>
+      <span class="hint">Off: the PNR is confirmed but unpaid. On: TDMS pays and issues tickets, so the booking is TICKETED.</span>
+      {{template "prov" (index .Prov "ticketed")}}
+    </div>
+
+    <div class="field">
+      <span class="label">Ancillaries</span>
+      {{range $name, $v := $f.Ancillaries}}<input type="hidden" name="anc_{{$name}}" value="{{$v}}">{{end}}
+      <span class="hint">Seat, baggage and lounge are always <span class="mono">none</span>: TDMS can't generate ancillaries yet.
+        {{if not $f.Ancillaries}}The current block doesn't list them, so neither will this one.{{end}}</span>
+    </div>
+  </fieldset>
+
+  <fieldset class="group">
+    <legend>Validity</legend>
+    <div class="field{{if index .Errors "class"}} has-error{{end}}">
+      <span class="label">What the test does to the booking</span>
+      <div class="choice-cards">
+        <label class="choice-card"><input type="radio" name="class" value="OWNED"{{if eq $f.Class "OWNED"}} checked{{end}}>
+          <span><strong>OWNED</strong> Changes it (cancels, modifies, checks in…). The test gets its own PNR.</span></label>
+        <label class="choice-card"><input type="radio" name="class" value="SHARED"{{if eq $f.Class "SHARED"}} checked{{end}}>
+          <span><strong>SHARED</strong> Only reads or retrieves it.</span></label>
+      </div>
+      {{template "prov" (index .Prov "class")}}
+      {{with index .Errors "class"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+
+    <div class="rule-card field{{if index .Errors "booking_status"}} has-error{{end}}">
+      <label class="check rule-toggle"><input type="checkbox" name="status_rule"{{if $f.StatusRule}} checked{{end}}>
+        <span><strong>{{.Opts.StatusRule.Label}}</strong> <span class="mono muted">{{.Opts.StatusRule.Name}}</span></span></label>
+      <p class="hint">{{.Opts.StatusRule.Summary}}</p>
+      <div data-show-if="status_rule=on"{{if not $f.StatusRule}} hidden{{end}}>
+        <span class="label">Valid while status is</span>
+        <div class="status-grid">
+          {{range .Opts.Statuses}}
+          <label class="check" title="{{.Help}}"><input type="checkbox" name="valid_when" value="{{.Code}}"{{if has $f.ValidWhen .Code}} checked{{end}}>
+            <span class="mono">{{.Code}}</span></label>
+          {{end}}
+        </div>
+        <label class="consumed">Consumed when status becomes
+          <select name="consumed_when">
+            <option value="">— the test doesn't move it to a final status</option>
+            {{range .Opts.Statuses}}<option value="{{.Code}}"{{if eq .Code $f.ConsumedWhen}} selected{{end}}>{{.Code}} · {{.Help}}</option>{{end}}
+          </select>
+        </label>
+      </div>
+      {{template "prov" (index .Prov "booking_status")}}
+      {{with index .Errors "booking_status"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+
+    <div class="rule-card field{{if index .Errors "checkin_window"}} has-error{{end}}">
+      <label class="check rule-toggle"><input type="checkbox" name="checkin_rule"{{if $f.CheckinRule}} checked{{end}}>
+        <span><strong>{{.Opts.CheckinRule.Label}}</strong> <span class="mono muted">{{.Opts.CheckinRule.Name}}</span></span></label>
+      <p class="hint">{{.Opts.CheckinRule.Summary}}</p>
+      <div class="inline" data-show-if="checkin_rule=on"{{if not $f.CheckinRule}} hidden{{end}}>
+        <label>Opens <input type="number" name="opens_hrs" value="{{$f.OpensHrs}}" min="1" max="720" class="num"> h before</label>
+        <label>Closes <input type="number" name="closes_hrs" value="{{$f.ClosesHrs}}" min="0" max="720" class="num"> h before</label>
+      </div>
+      {{template "prov" (index .Prov "checkin_window")}}
+      {{with index .Errors "checkin_window"}}<span class="field-error">{{.}}</span>{{end}}
+    </div>
+  </fieldset>
+
+  <div class="inline">
+    <button type="submit" class="primary">Generate YAML</button>
+    <span class="muted small"><a href="/dictionary">Dictionary v{{.Opts.DictVersion}}</a> — every legal value and rule</span>
+  </div>
+</form>
+
+{{with .Result}}
+<section class="panel author-result" aria-live="polite">
+  <h2><span class="step">3</span> TDMS block</h2>
+  <div class="readback"><strong>Please confirm:</strong> {{.ReadBack}}</div>
+  {{range .Warnings}}<div class="warn-box small">{{.}}</div>{{end}}
+  {{with $w.Compare}}<p class="muted small">{{.}}</p>{{end}}
+  <pre class="yaml" id="author-yaml">{{.YAML}}</pre>
+  <div class="inline">
+    <button type="button" class="primary" data-copy="author-yaml">Copy to clipboard</button>
+    <span class="muted small">Paste it into {{if $w.Key}}<span class="mono">{{$w.Key}}</span>'s{{else}}the test case's{{end}} TDMS field in QMetry. The next scan picks it up.</span>
+  </div>
+</section>
+{{end}}
+{{end}}{{end}}

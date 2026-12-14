@@ -1,9 +1,13 @@
-{{define "content"}}{{$loc := .Loc}}
+{{define "content"}}
 <h1>Runs</h1>
+<div id="runs-list" data-loading>{{template "list" .}}</div>
+{{end}}
+
+{{define "list"}}{{$loc := .Loc}}{{with .Data}}
 <table>
   <thead><tr><th>Created</th><th>Trigger</th><th>Mode</th><th>Scope</th><th>Status</th><th>Checked</th><th>Valid</th><th>Invalid</th><th>Generated</th><th>Errors</th></tr></thead>
   <tbody>
-  {{range .Data}}
+  {{range .Rows}}
   <tr>
     <td><a href="/runs/{{.ID}}">{{tm $loc .CreatedAt}}</a></td>
     <td>{{.Trigger}}</td>
@@ -21,4 +25,29 @@
   {{end}}
   </tbody>
 </table>
+
+{{if .Total}}
+<nav class="pager" aria-label="Pagination">
+  <span class="muted">{{.From}}–{{.To}} of {{.Total}}</span>
+  <span class="pager-links">
+    {{if .FirstURL}}<a href="{{.FirstURL}}" hx-get="{{.FirstURL}}" hx-target="#runs-list" hx-push-url="true" aria-label="First page">«</a>{{else}}<span class="disabled">«</span>{{end}}
+    {{if .PrevURL}}<a href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#runs-list" hx-push-url="true" aria-label="Previous page">‹ Prev</a>{{else}}<span class="disabled">‹ Prev</span>{{end}}
+    <span>Page {{.Page}} of {{.Pages}}</span>
+    {{if .NextURL}}<a href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#runs-list" hx-push-url="true" aria-label="Next page">Next ›</a>{{else}}<span class="disabled">Next ›</span>{{end}}
+    {{if .LastURL}}<a href="{{.LastURL}}" hx-get="{{.LastURL}}" hx-target="#runs-list" hx-push-url="true" aria-label="Last page">»</a>{{else}}<span class="disabled">»</span>{{end}}
+  </span>
+  <label class="rows-per-page">Rows per page
+    <select name="size" hx-get="/runs" hx-target="#runs-list" hx-push-url="true">
+      {{range .Sizes}}<option value="{{.}}"{{if eq . $.Data.State.Size}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+  </label>
+</nav>
 {{end}}
+{{end}}{{end}}
+
+{{define "badge"}}{{with .Data}}
+<a class="run-badge s-{{.Status}}" href="/runs/{{.ID}}">
+  <span class="spinner" aria-hidden="true"></span>
+  <span>{{.Mode}} {{.Status}}{{if .Counts.Total}} · {{.Counts.Total}} checked{{end}}</span>
+</a>
+{{end}}{{end}}

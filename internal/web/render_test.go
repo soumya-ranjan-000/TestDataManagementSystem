@@ -60,7 +60,8 @@ func TestEveryPageRenders(t *testing.T) {
 		"dashboard": dashboardData{Stats: []storage.EnvStats{{Environment: "acp-dev", Valid: 2}}, Runs: []storage.Run{*run}, Problems: items, NextRun: &now},
 		"testcases": tcData,
 		"scan_new":  newScanData{Environments: []storage.Environment{{Name: "acp-dev"}}},
-		"runs":      []storage.Run{*run},
+		"runs": runsData{State: runsState{Page: 1, Size: 10}, Rows: []storage.Run{*run}, Sizes: pageSizes,
+			Total: 1, Page: 1, Pages: 1, From: 1, To: 1},
 		"run": &runData{Run: run, Items: items, Live: true, Log: runLogData{
 			Loc: time.UTC, RunID: run.ID, Live: true, Follow: true, Filter: "all", Size: 100,
 			Sizes: logPageSizes, Filters: logFilterOptions, Total: 3, Page: 1, Pages: 1, From: 1, To: 3,
@@ -77,6 +78,11 @@ func TestEveryPageRenders(t *testing.T) {
 		"settings": settingsData{Available: []storage.Environment{{ID: "e1", Name: "acp-dev", PSSBaseURL: "https://pss"}},
 			Enrolled: map[string]bool{"e1": true}, RunTimes: "02:00",
 			Recipients: []storage.Recipient{{ID: "r1", Email: "qa@example.com", OnScan: true}}},
+		"author": authorData{LLM: "fake", Q: "cancel",
+			Source: authorSource{TCID: "11111111-0000-0000-0000-000000000001", Key: "ACP-TC-1",
+				Text: "Summary: cancel <b>", RawBlock: "requirement: {}"},
+			Picks: []storage.TestCaseRow{{ID: "11111111-0000-0000-0000-000000000001", Key: "ACP-TC-1", Summary: "Cancel", HasBlock: true}}},
+		"dictionary": dictionaryReference(authorDict, now),
 		"members": membersData{Members: []storage.User{*user, {ID: "u2", Email: "b@example.com", Role: "member", MustChangePassword: true}},
 			TempPasswordFor: "b@example.com", TempPassword: "abcDEF234"},
 	}
@@ -100,11 +106,48 @@ func TestEveryPageRenders(t *testing.T) {
 		})
 	}
 
+	// A user who must change a temporary password can only reach the
+	// password page. If the layout polled /runs/active there, every poll
+	// would get HX-Redirect back to /account/password and reload the page
+	// every 3s, wiping the form mid-typing.
+	t.Run("pending password page does not poll", func(t *testing.T) {
+		pending := *user
+		pending.MustChangePassword = true
+		rec := httptest.NewRecorder()
+		s.render(rec, httptest.NewRequest("GET", "/account/password", nil), 200, "password",
+			page{Title: "Change password", User: &pending, Team: team})
+		if strings.Contains(rec.Body.String(), "/runs/active") {
+			t.Fatal("password page for a pending user must not poll /runs/active")
+		}
+		rec = httptest.NewRecorder()
+		s.render(rec, httptest.NewRequest("GET", "/", nil), 200, "dashboard",
+			page{Title: "Dashboard", User: user, Team: team, Data: cases["dashboard"]})
+		if !strings.Contains(rec.Body.String(), `hx-get="/runs/active"`) {
+			t.Fatal("signed-in pages should still poll for the active run badge")
+		}
+	})
 	t.Run("live fragment", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		s.renderFragment(rec, httptest.NewRequest("GET", "/", nil), "run", "live", page{Data: &runData{Run: run, Items: items, Live: true}})
 		if !strings.Contains(rec.Body.String(), `hx-trigger="every 2s"`) {
 			t.Fatalf("live fragment missing polling: %s", rec.Body.String())
+		}
+	})
+	t.Run("badge fragment", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		s.renderFragment(rec, httptest.NewRequest("GET", "/", nil), "runs", "badge", page{Data: run})
+		body := rec.Body.String()
+		if !strings.Contains(body, `/runs/`+run.ID) || !strings.Contains(body, "s-running") {
+			t.Fatalf("badge fragment missing the run link or status class: %s", body)
+		}
+		// The live tally, so a run in flight shows progress rather than zeroes.
+		if !strings.Contains(body, "2 checked") {
+			t.Fatalf("badge fragment missing the running tally: %s", body)
+		}
+		rec = httptest.NewRecorder()
+		s.renderFragment(rec, httptest.NewRequest("GET", "/", nil), "runs", "badge", page{Data: (*storage.Run)(nil)})
+		if strings.Contains(rec.Body.String(), "run-badge") {
+			t.Fatalf("badge fragment should render nothing when no run is active: %s", rec.Body.String())
 		}
 	})
 	t.Run("results fragment", func(t *testing.T) {

@@ -19,6 +19,76 @@ type CompiledCheck struct {
 	ConsumedWhen string
 }
 
+// Rule template names, as written in a block's validity.rules.
+const (
+	RuleBookingStatus = "booking_status"
+	RuleCheckinWindow = "checkin_window"
+)
+
+// ParamKind is the shape of one rule-template parameter.
+type ParamKind string
+
+const (
+	ParamStatusList ParamKind = "status_list" // one or more booking statuses
+	ParamStatus     ParamKind = "status"      // a single booking status
+	ParamHours      ParamKind = "hours"       // a whole number of hours
+)
+
+// ParamSpec describes one parameter of a rule template, for the authoring
+// form and the LLM schema. Compile stays the authority on what's legal.
+type ParamSpec struct {
+	Name     string
+	Label    string
+	Help     string
+	Kind     ParamKind
+	Required bool
+}
+
+// RuleTemplate describes one rule template Compile accepts.
+type RuleTemplate struct {
+	Name    string
+	Label   string
+	Summary string
+	Params  []ParamSpec
+}
+
+// RuleTemplate looks a template up by name.
+func (d *Dictionary) RuleTemplate(name string) (RuleTemplate, bool) {
+	for _, t := range d.Rules {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return RuleTemplate{}, false
+}
+
+func ruleTemplates() []RuleTemplate {
+	return []RuleTemplate{
+		{
+			Name:    RuleBookingStatus,
+			Label:   "Booking status",
+			Summary: "The PNR stays usable only while its booking status is one of the listed values. If the test itself moves the booking to a final status (e.g. cancels it), that status marks the PNR as consumed.",
+			Params: []ParamSpec{
+				{Name: "valid_when", Label: "Valid while status is", Kind: ParamStatusList, Required: true,
+					Help: "Statuses the test needs the booking to be in when it starts."},
+				{Name: "consumed_when", Label: "Consumed when status becomes", Kind: ParamStatus,
+					Help: "The status the test leaves the booking in, if it changes it. Cancelling a ticketed booking ends in REFUNDED, not CANCELLED."},
+			},
+		},
+		{
+			Name:    RuleCheckinWindow,
+			Label:   "Check-in window",
+			Summary: "The PNR stays usable only while online check-in is still possible: it expires once departure is closer than the check-in closing time.",
+			Params: []ParamSpec{
+				{Name: "opens_hrs", Label: "Check-in opens (hours before departure)", Kind: ParamHours, Required: true,
+					Help: "How many hours before departure check-in opens, e.g. 48."},
+				{Name: "closes_hrs", Label: "Check-in closes (hours before departure)", Kind: ParamHours, Required: true,
+					Help: "How many hours before departure check-in closes, e.g. 2."},
+			},
+		},
+	}
+}
+
 // Compile expands a named rule template into one or more generic checks,
 // validating each against the dictionary as it goes. The concrete entry
 // formats are a build-time detail (per the design doc); these two
@@ -27,9 +97,9 @@ type CompiledCheck struct {
 // adding a new case here plus whatever fields/operators it needs in Seed.
 func (d *Dictionary) Compile(rule model.Rule) ([]CompiledCheck, error) {
 	switch rule.Name {
-	case "booking_status":
+	case RuleBookingStatus:
 		return d.compileBookingStatus(rule)
-	case "checkin_window":
+	case RuleCheckinWindow:
 		return d.compileCheckinWindow(rule)
 	default:
 		return nil, fmt.Errorf("unknown rule template %q (dictionary v%s doesn't define it)", rule.Name, d.Version)
